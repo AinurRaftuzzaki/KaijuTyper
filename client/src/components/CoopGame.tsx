@@ -118,7 +118,7 @@ export const CoopGame: React.FC = () => {
         </div>
 
         {/* Monster + Attack VFX */}
-        <div className="relative flex h-52 w-full items-center justify-center">
+        <div className="relative flex h-44 sm:h-52 w-full items-center justify-center">
           <MonsterSprite
             spriteKey={room.monster.spriteKey}
             hitId={monsterHitId}

@@ -138,7 +138,7 @@ export const SoloGame: React.FC = () => {
         </div>
 
         {/* Monster Stage */}
-        <div className="relative flex h-56 w-full items-center justify-center">
+        <div className="relative flex h-44 sm:h-56 w-full items-center justify-center">
           <MonsterSprite
             spriteKey={monster.spriteKey}
             hitId={monsterHitId}

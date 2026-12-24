@@ -76,13 +76,13 @@ export const TypingArena: React.FC<TypingArenaProps> = ({
         className="rounded-2xl border border-slate-700/80 bg-slate-900/85 p-5 sm:p-7 shadow-xl backdrop-blur"
       >
         <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-wider text-slate-400">
-          <span>Type to Attack</span>
+          <span>Type to Attack <span className="sm:hidden text-sky-400">(Tap to type)</span></span>
           <span>
             {cursorIndex} / {prompt.length}
           </span>
         </div>
 
-        <p className="font-mono text-lg sm:text-2xl leading-relaxed tracking-wide break-words">
+        <p className="font-mono text-base sm:text-2xl leading-relaxed tracking-wide break-words">
           {prompt.split('').map((char, idx) => {
             const isTyped = idx < cursorIndex;
             const isCurrent = idx === cursorIndex;
