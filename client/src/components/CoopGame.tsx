@@ -1,12 +1,14 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Flame, LogOut, Skull, Swords, Trophy } from 'lucide-react';
+import { AlertTriangle, Flame, LogOut, Swords, WifiOff } from 'lucide-react';
 import { getComboMultiplier } from '@kaijutyper/shared';
 import { useCoopStore } from '../store/useCoopStore';
 import { HealthBar } from './HealthBar';
 import { MonsterSprite } from './MonsterSprite';
 import { AttackEffects } from './AttackEffects';
 import { TypingArena } from './TypingArena';
+import { ScoreboardModal } from './ScoreboardModal';
+import { SoundToggle } from './SoundToggle';
 
 export const CoopGame: React.FC = () => {
   const {
@@ -15,6 +17,8 @@ export const CoopGame: React.FC = () => {
     countdown,
     waveClearedBanner,
     gameOver,
+    rejectionNotice,
+    isReconnecting,
     localPromptIndex,
     localCursorIndex,
     floatingNumbers,
@@ -79,6 +83,7 @@ export const CoopGame: React.FC = () => {
               </div>
             </>
           )}
+          <SoundToggle />
           <button
             onClick={leaveRoom}
             className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
@@ -192,6 +197,12 @@ export const CoopGame: React.FC = () => {
                     {p.id === playerId && (
                       <span className="text-slate-400">(You)</span>
                     )}
+                    {!p.isConnected && (
+                      <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                        <WifiOff className="h-2.5 w-2.5" />
+                        OFFLINE
+                      </span>
+                    )}
                   </span>
                   <span className="font-mono text-slate-400">
                     {p.wpm} WPM · {p.totalDamage} DMG
@@ -275,61 +286,44 @@ export const CoopGame: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* Game Over Modal (expanded with full scoreboard & MVP in Fase 4) */}
+      {/* Reconnecting / Validation Notice */}
+      <AnimatePresence>
+        {(isReconnecting || rejectionNotice) && (
+          <motion.div
+            initial={{ opacity: 0, y: -12 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -12 }}
+            className="fixed top-6 right-6 z-50 flex items-center gap-2 rounded-xl border border-amber-500/40 bg-amber-950/90 px-4 py-2.5 text-xs font-semibold text-amber-200 shadow-xl backdrop-blur"
+          >
+            <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
+            <span>
+              {isReconnecting
+                ? 'Connection lost — reconnecting to squad...'
+                : `Server validation: ${rejectionNotice}`}
+            </span>
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Game Over Modal */}
       <AnimatePresence>
         {gameOver && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-          >
-            <div className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
-              <div className="text-center">
-                {gameOver.outcome === 'victory' ? (
-                  <Trophy className="mx-auto mb-2 h-11 w-11 text-amber-400" />
-                ) : (
-                  <Skull className="mx-auto mb-2 h-11 w-11 text-rose-500" />
-                )}
-                <h2 className="text-2xl font-extrabold text-white">
-                  {gameOver.outcome === 'victory'
-                    ? 'Squad Victory!'
-                    : 'Squad Defeated!'}
-                </h2>
-              </div>
-
-              <div className="mt-4 space-y-2">
-                {gameOver.scores.map((s) => (
-                  <div
-                    key={s.id}
-                    className="flex items-center justify-between rounded-xl bg-slate-950/70 px-4 py-2.5 text-sm"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="h-3 w-3 rounded-full"
-                        style={{ backgroundColor: s.color }}
-                      />
-                      <span className="font-bold text-white">{s.name}</span>
-                      {s.isMvp && (
-                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-xs font-extrabold text-amber-300">
-                          MVP
-                        </span>
-                      )}
-                    </div>
-                    <div className="font-mono text-xs text-slate-300">
-                      {s.totalDamage} DMG · {s.wpm} WPM · {s.accuracy}%
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <button
-                onClick={leaveRoom}
-                className="mt-6 w-full rounded-xl bg-sky-500 px-4 py-3 font-bold text-slate-950 hover:bg-sky-400 transition"
-              >
-                Back to Main Menu
-              </button>
-            </div>
-          </motion.div>
+          <ScoreboardModal
+            outcome={gameOver.outcome}
+            title={
+              gameOver.outcome === 'victory'
+                ? 'Squad Victory!'
+                : 'Squad Defeated!'
+            }
+            subtitle={
+              gameOver.outcome === 'victory'
+                ? 'Your squad toppled the final Kaiju together!'
+                : `The squad fell on Wave ${room.waveIndex + 1}.`
+            }
+            durationMs={gameOver.durationMs}
+            scores={gameOver.scores}
+            onExit={leaveRoom}
+          />
         )}
       </AnimatePresence>
     </div>

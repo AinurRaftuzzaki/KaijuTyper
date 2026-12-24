@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Flame, RotateCcw, Shield, Skull, Swords, Trophy, Zap } from 'lucide-react';
+import { Flame, Shield, Swords, Zap } from 'lucide-react';
 import {
   calculateAccuracy,
   calculateWpm,
@@ -12,6 +12,8 @@ import { HealthBar } from './HealthBar';
 import { MonsterSprite } from './MonsterSprite';
 import { AttackEffects } from './AttackEffects';
 import { TypingArena } from './TypingArena';
+import { ScoreboardModal } from './ScoreboardModal';
+import { SoundToggle } from './SoundToggle';
 
 export const SoloGame: React.FC = () => {
   const {
@@ -30,6 +32,7 @@ export const SoloGame: React.FC = () => {
     correctChars,
     incorrectChars,
     startedAt,
+    endedAt,
     floatingNumbers,
     slashId,
     lastSlashCrit,
@@ -102,6 +105,7 @@ export const SoloGame: React.FC = () => {
             <span className="text-slate-400">DMG </span>
             <span className="font-bold text-sky-400">{totalDamage}</span>
           </div>
+          <SoundToggle />
           <button
             onClick={resetToMenu}
             className="rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
@@ -239,79 +243,21 @@ export const SoloGame: React.FC = () => {
       {/* Victory / Defeat Modal */}
       <AnimatePresence>
         {(phase === 'victory' || phase === 'defeat') && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ scale: 0.92, y: 16 }}
-              animate={{ scale: 1, y: 0 }}
-              className="w-full max-w-lg rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl"
-            >
-              <div className="text-center">
-                {phase === 'victory' ? (
-                  <Trophy className="mx-auto mb-3 h-12 w-12 text-amber-400" />
-                ) : (
-                  <Skull className="mx-auto mb-3 h-12 w-12 text-rose-500" />
-                )}
-                <h2 className="text-2xl font-extrabold text-white">
-                  {phase === 'victory' ? 'Kaiju Vanquished!' : 'Defeated!'}
-                </h2>
-                <p className="mt-1 text-sm text-slate-400">
-                  {phase === 'victory'
-                    ? 'All waves cleared. Your keystrokes shattered the titan.'
-                    : `Fallen on Wave ${waveIndex + 1} against ${monster.name}.`}
-                </p>
-              </div>
-
-              {scoreboard[0] && (
-                <div className="mt-5 grid grid-cols-2 gap-3 rounded-xl bg-slate-950/60 p-4 text-center sm:grid-cols-4">
-                  <div>
-                    <div className="text-xs text-slate-400">Damage</div>
-                    <div className="font-mono text-lg font-bold text-sky-400">
-                      {scoreboard[0].totalDamage}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-400">WPM</div>
-                    <div className="font-mono text-lg font-bold text-white">
-                      {scoreboard[0].wpm}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-400">Accuracy</div>
-                    <div className="font-mono text-lg font-bold text-emerald-400">
-                      {scoreboard[0].accuracy}%
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-xs text-slate-400">Max Combo</div>
-                    <div className="font-mono text-lg font-bold text-amber-400">
-                      {maxCombo}
-                    </div>
-                  </div>
-                </div>
-              )}
-
-              <div className="mt-6 flex flex-col gap-3 sm:flex-row">
-                <button
-                  onClick={() => startSoloGame()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-sky-500 px-4 py-3 font-bold text-slate-950 hover:bg-sky-400 transition"
-                >
-                  <RotateCcw className="h-4 w-4" />
-                  Play Again
-                </button>
-                <button
-                  onClick={resetToMenu}
-                  className="flex-1 rounded-xl border border-slate-700 px-4 py-3 font-semibold text-slate-200 hover:bg-slate-800 transition"
-                >
-                  Main Menu
-                </button>
-              </div>
-            </motion.div>
-          </motion.div>
+          <ScoreboardModal
+            outcome={phase}
+            title={phase === 'victory' ? 'Kaiju Vanquished!' : 'Defeated!'}
+            subtitle={
+              phase === 'victory'
+                ? 'All waves cleared. Your keystrokes shattered the titan.'
+                : `Fallen on Wave ${waveIndex + 1} against ${monster.name}.`
+            }
+            durationMs={
+              startedAt ? Math.max(1000, (endedAt ?? Date.now()) - startedAt) : 1000
+            }
+            scores={scoreboard}
+            onPlayAgain={() => startSoloGame()}
+            onExit={resetToMenu}
+          />
         )}
       </AnimatePresence>
     </div>

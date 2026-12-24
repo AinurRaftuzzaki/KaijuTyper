@@ -13,6 +13,7 @@ import {
   createMonsterForWave,
   generateRoomCode,
   getPromptsForDifficulty,
+  validateTypingProgress,
   type ClientToServerEvents,
   type PlayerState,
   type RoomActionResponse,
@@ -26,7 +27,10 @@ type TypedIO = Server<ClientToServerEvents, ServerToClientEvents>;
 interface ManagedRoom {
   state: RoomState;
   socketToPlayerId: Map<string, string>;
-  playerTimers: {
+  playerToSocketId: Map<string, string>;
+  lastProgressAt: Map<string, number>;
+  reconnectTimers: Map<string, ReturnType<typeof setTimeout>>;
+  timers: {
     countdown?: ReturnType<typeof setInterval>;
     attack?: ReturnType<typeof setInterval>;
     waveTransition?: ReturnType<typeof setTimeout>;
@@ -49,8 +53,7 @@ export class RoomManager {
     const playerId = `p_${socketId.slice(0, 8)}`;
     const monster = createMonsterForWave(0, 1);
     const teamMaxHp = calculateTeamMaxHp('coop', 1);
-
-    const host: PlayerState = this.makePlayer(playerId, cleanName, true, PLAYER_COLORS[0]);
+    const host = this.makePlayer(playerId, cleanName, true, PLAYER_COLORS[0]);
 
     const state: RoomState = {
       code,
@@ -70,7 +73,10 @@ export class RoomManager {
     const managed: ManagedRoom = {
       state,
       socketToPlayerId: new Map([[socketId, playerId]]),
-      playerTimers: {},
+      playerToSocketId: new Map([[playerId, socketId]]),
+      lastProgressAt: new Map(),
+      reconnectTimers: new Map(),
+      timers: {},
     };
 
     this.rooms.set(code, managed);
@@ -106,9 +112,9 @@ export class RoomManager {
     const player = this.makePlayer(playerId, cleanName, false, color);
     managed.state.players.push(player);
     managed.socketToPlayerId.set(socketId, playerId);
+    managed.playerToSocketId.set(playerId, socketId);
     this.socketToRoom.set(socketId, code);
 
-    // Update monster & team HP preview for lobby player count
     const count = managed.state.players.length;
     managed.state.monster = createMonsterForWave(0, count);
     managed.state.teamMaxHp = calculateTeamMaxHp('coop', count);
@@ -120,6 +126,45 @@ export class RoomManager {
     });
     this.io.to(code).emit('room:state', managed.state);
 
+    return { ok: true, room: managed.state, playerId };
+  }
+
+  reconnectRoom(
+    socketId: string,
+    rawCode: string,
+    playerId: string,
+  ): RoomActionResponse {
+    const code = rawCode.trim().toUpperCase();
+    const managed = this.rooms.get(code);
+    if (!managed) {
+      return { ok: false, error: 'Room no longer exists.' };
+    }
+
+    const player = managed.state.players.find((p) => p.id === playerId);
+    if (!player) {
+      return { ok: false, error: 'Player session expired or not found.' };
+    }
+
+    // Clear pending removal timer
+    const timer = managed.reconnectTimers.get(playerId);
+    if (timer) {
+      clearTimeout(timer);
+      managed.reconnectTimers.delete(playerId);
+    }
+
+    // Remove stale socket mapping if any
+    const oldSocketId = managed.playerToSocketId.get(playerId);
+    if (oldSocketId && oldSocketId !== socketId) {
+      managed.socketToPlayerId.delete(oldSocketId);
+      this.socketToRoom.delete(oldSocketId);
+    }
+
+    managed.socketToPlayerId.set(socketId, playerId);
+    managed.playerToSocketId.set(playerId, socketId);
+    this.socketToRoom.set(socketId, code);
+    player.isConnected = true;
+
+    this.io.to(code).emit('room:state', managed.state);
     return { ok: true, room: managed.state, playerId };
   }
 
@@ -165,16 +210,16 @@ export class RoomManager {
     let secondsLeft = GAME_CONSTANTS.COUNTDOWN_SECONDS;
     this.io.to(code).emit('game:countdown', secondsLeft);
 
-    managed.playerTimers.countdown = setInterval(() => {
+    managed.timers.countdown = setInterval(() => {
       secondsLeft -= 1;
       if (secondsLeft > 0) {
         this.io.to(code).emit('game:countdown', secondsLeft);
         return;
       }
 
-      if (managed.playerTimers.countdown) {
-        clearInterval(managed.playerTimers.countdown);
-        managed.playerTimers.countdown = undefined;
+      if (managed.timers.countdown) {
+        clearInterval(managed.timers.countdown);
+        managed.timers.countdown = undefined;
       }
 
       this.beginMatch(managed);
@@ -183,26 +228,65 @@ export class RoomManager {
     return { ok: true };
   }
 
-  handleTypingProgress(socketId: string, payload: TypingProgressPayload): void {
+  handleTypingProgress(
+    socketId: string,
+    payload: TypingProgressPayload,
+  ): { rejectedReason?: string } {
     const code = payload.roomCode.toUpperCase();
     const managed = this.rooms.get(code);
-    if (!managed || managed.state.phase !== 'playing') return;
+    if (!managed || managed.state.phase !== 'playing') return {};
 
     const playerId = managed.socketToPlayerId.get(socketId);
-    if (!playerId) return;
+    if (!playerId) return {};
 
     const player = managed.state.players.find((p) => p.id === playerId);
-    if (!player) return;
+    if (!player) return {};
+
+    const prompts = managed.state.prompts;
+    const targetPrompt = prompts[payload.promptIndex];
+    if (!targetPrompt) {
+      return { rejectedReason: 'Invalid prompt index' };
+    }
 
     const now = Date.now();
+    const prevAt =
+      managed.lastProgressAt.get(playerId) ??
+      managed.state.startedAt ??
+      now - GAME_CONSTANTS.MIN_VALIDATION_WINDOW_MS;
+    const elapsedSinceLastMs = Math.max(0, now - prevAt);
+
+    // If player wrapped to a new prompt, validate cursor from 0 on the new prompt
+    const wrappedPrompt = payload.promptIndex !== player.promptIndex;
+    const prevPrompt = prompts[player.promptIndex] ?? '';
+    const prevRemaining = wrappedPrompt
+      ? Math.max(0, prevPrompt.length - player.cursorIndex)
+      : 0;
+
+    const validation = validateTypingProgress({
+      prompt: targetPrompt,
+      prevCursorIndex: wrappedPrompt ? 0 : player.cursorIndex,
+      nextCursorIndex: payload.cursorIndex,
+      correctDelta: wrappedPrompt
+        ? Math.max(0, payload.correctDelta - prevRemaining)
+        : payload.correctDelta,
+      incorrectDelta: payload.incorrectDelta,
+      elapsedSinceLastMs,
+    });
+
+    if (!validation.valid) {
+      return { rejectedReason: validation.reason ?? 'Invalid typing progress' };
+    }
+
+    managed.lastProgressAt.set(playerId, now);
+
     const elapsedMs = managed.state.startedAt
       ? Math.max(1000, now - managed.state.startedAt)
       : 1000;
 
     player.promptIndex = payload.promptIndex;
     player.cursorIndex = payload.cursorIndex;
-    player.correctChars += Math.max(0, payload.correctDelta);
-    player.incorrectChars += Math.max(0, payload.incorrectDelta);
+    player.correctChars += payload.correctDelta;
+    player.incorrectChars += payload.incorrectDelta;
     player.totalTypedChars = player.correctChars + player.incorrectChars;
     player.wpm = calculateWpm(player.correctChars, elapsedMs);
     player.accuracy = calculateAccuracy(
@@ -212,8 +296,8 @@ export class RoomManager {
 
     const batch = calculateBatchDamage(
       player.combo,
-      Math.max(0, payload.correctDelta),
-      Math.max(0, payload.incorrectDelta),
+      payload.correctDelta,
+      payload.incorrectDelta,
     );
     player.combo = batch.endCombo;
     player.maxCombo = Math.max(player.maxCombo, batch.endCombo);
@@ -236,14 +320,15 @@ export class RoomManager {
 
       if (hit.defeated) {
         this.handleWaveDefeated(managed);
-        return;
+        return {};
       }
     }
 
     this.io.to(code).emit('room:state', managed.state);
+    return {};
   }
 
-  leaveRoom(socketId: string): void {
+  leaveRoom(socketId: string, isExplicitLeave = true): void {
     const code = this.socketToRoom.get(socketId);
     if (!code) return;
     this.socketToRoom.delete(socketId);
@@ -255,10 +340,49 @@ export class RoomManager {
     managed.socketToPlayerId.delete(socketId);
     if (!playerId) return;
 
+    const player = managed.state.players.find((p) => p.id === playerId);
+    if (!player) return;
+
+    // During active game, allow reconnect grace window on unexpected disconnect
+    if (
+      !isExplicitLeave &&
+      (managed.state.phase === 'playing' || managed.state.phase === 'countdown')
+    ) {
+      player.isConnected = false;
+
+      // Transfer host immediately if host disconnected so room remains manageable
+      if (player.isHost) {
+        const nextConnected = managed.state.players.find(
+          (p) => p.id !== playerId && p.isConnected,
+        );
+        if (nextConnected) {
+          player.isHost = false;
+          nextConnected.isHost = true;
+          nextConnected.isReady = true;
+        }
+      }
+
+      const timer = setTimeout(() => {
+        managed.reconnectTimers.delete(playerId);
+        this.removePlayerPermanently(managed, playerId);
+      }, GAME_CONSTANTS.RECONNECT_GRACE_MS);
+
+      managed.reconnectTimers.set(playerId, timer);
+      this.io.to(code).emit('room:state', managed.state);
+      return;
+    }
+
+    this.removePlayerPermanently(managed, playerId);
+  }
+
+  private removePlayerPermanently(managed: ManagedRoom, playerId: string): void {
+    const code = managed.state.code;
     const idx = managed.state.players.findIndex((p) => p.id === playerId);
     if (idx === -1) return;
 
     const [removed] = managed.state.players.splice(idx, 1);
+    managed.playerToSocketId.delete(playerId);
+    managed.lastProgressAt.delete(playerId);
 
     if (managed.state.players.length === 0) {
       this.clearRoomTimers(managed);
@@ -268,9 +392,12 @@ export class RoomManager {
 
     let newHostId: string | undefined;
     if (removed.isHost && managed.state.players.length > 0) {
-      managed.state.players[0].isHost = true;
-      managed.state.players[0].isReady = true;
-      newHostId = managed.state.players[0].id;
+      const nextHost =
+        managed.state.players.find((p) => p.isConnected) ??
+        managed.state.players[0];
+      nextHost.isHost = true;
+      nextHost.isReady = true;
+      newHostId = nextHost.id;
     }
 
     this.io.to(code).emit('room:player-left', { playerId, newHostId });
@@ -291,6 +418,7 @@ export class RoomManager {
     managed.state.prompts = getPromptsForDifficulty(monster.difficulty);
     managed.state.startedAt = now;
     managed.state.endedAt = null;
+    managed.lastProgressAt.clear();
 
     for (const p of managed.state.players) {
       p.promptIndex = 0;
@@ -303,6 +431,7 @@ export class RoomManager {
       p.totalDamage = 0;
       p.wpm = 0;
       p.accuracy = 100;
+      managed.lastProgressAt.set(p.id, now);
     }
 
     this.io.to(managed.state.code).emit('room:state', managed.state);
@@ -310,11 +439,11 @@ export class RoomManager {
   }
 
   private startMonsterAttackLoop(managed: ManagedRoom): void {
-    if (managed.playerTimers.attack) {
-      clearInterval(managed.playerTimers.attack);
+    if (managed.timers.attack) {
+      clearInterval(managed.timers.attack);
     }
 
-    managed.playerTimers.attack = setInterval(() => {
+    managed.timers.attack = setInterval(() => {
       if (managed.state.phase !== 'playing') return;
       const now = Date.now();
       const { monster } = managed.state;
@@ -340,9 +469,9 @@ export class RoomManager {
   }
 
   private handleWaveDefeated(managed: ManagedRoom): void {
-    if (managed.playerTimers.attack) {
-      clearInterval(managed.playerTimers.attack);
-      managed.playerTimers.attack = undefined;
+    if (managed.timers.attack) {
+      clearInterval(managed.timers.attack);
+      managed.timers.attack = undefined;
     }
 
     const code = managed.state.code;
@@ -360,7 +489,7 @@ export class RoomManager {
       room: managed.state,
     });
 
-    managed.playerTimers.waveTransition = setTimeout(() => {
+    managed.timers.waveTransition = setTimeout(() => {
       if (!this.rooms.has(code)) return;
       const nextWave = managed.state.waveIndex + 1;
       const count = Math.max(1, managed.state.players.length);
@@ -406,18 +535,22 @@ export class RoomManager {
   }
 
   private clearRoomTimers(managed: ManagedRoom): void {
-    if (managed.playerTimers.countdown) {
-      clearInterval(managed.playerTimers.countdown);
-      managed.playerTimers.countdown = undefined;
+    if (managed.timers.countdown) {
+      clearInterval(managed.timers.countdown);
+      managed.timers.countdown = undefined;
     }
-    if (managed.playerTimers.attack) {
-      clearInterval(managed.playerTimers.attack);
-      managed.playerTimers.attack = undefined;
+    if (managed.timers.attack) {
+      clearInterval(managed.timers.attack);
+      managed.timers.attack = undefined;
     }
-    if (managed.playerTimers.waveTransition) {
-      clearTimeout(managed.playerTimers.waveTransition);
-      managed.playerTimers.waveTransition = undefined;
+    if (managed.timers.waveTransition) {
+      clearTimeout(managed.timers.waveTransition);
+      managed.timers.waveTransition = undefined;
     }
+    for (const timer of managed.reconnectTimers.values()) {
+      clearTimeout(timer);
+    }
+    managed.reconnectTimers.clear();
   }
 
   private makePlayer(

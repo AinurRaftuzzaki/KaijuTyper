@@ -5,9 +5,52 @@ import {
   type RoomState,
 } from '@kaijutyper/shared';
 import { getSocket } from '../lib/socket';
+import {
+  playDefeatSound,
+  playHitSound,
+  playMissSound,
+  playMonsterAttackSound,
+  playVictorySound,
+  playWaveClearSound,
+} from '../lib/sound';
 import type { FloatingDamage } from './useSoloStore';
 
 export type CoopScreen = 'none' | 'lobby' | 'game';
+
+const SESSION_KEY = 'kaijutyper_coop_session';
+
+function saveSession(roomCode: string, playerId: string): void {
+  try {
+    window.sessionStorage.setItem(
+      SESSION_KEY,
+      JSON.stringify({ roomCode, playerId }),
+    );
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearSession(): void {
+  try {
+    window.sessionStorage.removeItem(SESSION_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+export function loadSession(): { roomCode: string; playerId: string } | null {
+  try {
+    const raw = window.sessionStorage.getItem(SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { roomCode?: string; playerId?: string };
+    if (parsed.roomCode && parsed.playerId) {
+      return { roomCode: parsed.roomCode, playerId: parsed.playerId };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
 
 interface CoopStoreState {
   screen: CoopScreen;
@@ -17,15 +60,15 @@ interface CoopStoreState {
   waveClearedBanner: string | null;
   gameOver: GameOverPayload | null;
   error: string | null;
+  rejectionNotice: string | null;
   isConnecting: boolean;
+  isReconnecting: boolean;
 
-  // Local instant-feedback typing state (synced to server every 100ms)
   localPromptIndex: number;
   localCursorIndex: number;
   pendingCorrect: number;
   pendingIncorrect: number;
 
-  // VFX triggers
   floatingNumbers: FloatingDamage[];
   slashId: number;
   lastSlashCrit: boolean;
@@ -33,9 +76,9 @@ interface CoopStoreState {
   monsterAttackId: number;
   mistakeId: number;
 
-  // Actions
   createRoom: (playerName: string) => Promise<boolean>;
   joinRoom: (roomCode: string, playerName: string) => Promise<boolean>;
+  tryReconnect: () => Promise<boolean>;
   leaveRoom: () => void;
   toggleReady: () => void;
   startGame: () => void;
@@ -48,6 +91,7 @@ interface CoopStoreState {
 let nextCoopFloatingId = 10_000;
 let listenersBound = false;
 let throttleTimer: number | null = null;
+let rejectionTimer: number | null = null;
 
 export const useCoopStore = create<CoopStoreState>((set, get) => {
   const bindListeners = () => {
@@ -55,6 +99,45 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
     listenersBound = true;
 
     const socket = getSocket();
+
+    socket.on('disconnect', () => {
+      if (get().room && get().screen === 'game') {
+        set({ isReconnecting: true });
+      }
+    });
+
+    socket.on('connect', () => {
+      const state = get();
+      if (state.isReconnecting && state.room && state.playerId) {
+        socket.emit(
+          'room:reconnect',
+          { roomCode: state.room.code, playerId: state.playerId },
+          (res) => {
+            if (res.ok && res.room) {
+              set({
+                isReconnecting: false,
+                room: res.room,
+                localPromptIndex:
+                  res.room.players.find((p) => p.id === state.playerId)
+                    ?.promptIndex ?? 0,
+                localCursorIndex:
+                  res.room.players.find((p) => p.id === state.playerId)
+                    ?.cursorIndex ?? 0,
+              });
+            } else {
+              clearSession();
+              set({
+                isReconnecting: false,
+                screen: 'none',
+                room: null,
+                playerId: null,
+                error: res.error ?? 'Session expired.',
+              });
+            }
+          },
+        );
+      }
+    });
 
     socket.on('room:state', (room) => {
       const prev = get().room;
@@ -83,6 +166,7 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
     });
 
     socket.on('game:attack', (payload) => {
+      playHitSound(payload.isCrit);
       const floating: FloatingDamage = {
         id: nextCoopFloatingId++,
         damage: payload.damage,
@@ -99,17 +183,35 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
     });
 
     socket.on('game:monster-attack', () => {
+      playMonsterAttackSound();
       set((s) => ({ monsterAttackId: s.monsterAttackId + 1 }));
     });
 
     socket.on('game:wave-cleared', ({ waveIndex, totalWaves }) => {
+      playWaveClearSound();
       set({
         waveClearedBanner: `Wave ${waveIndex + 1} / ${totalWaves} Cleared! Next monster incoming...`,
       });
     });
 
     socket.on('game:over', (payload) => {
+      clearSession();
+      if (payload.outcome === 'victory') {
+        playVictorySound();
+      } else {
+        playDefeatSound();
+      }
       set({ gameOver: payload });
+    });
+
+    socket.on('typing:rejected', ({ reason }) => {
+      if (rejectionTimer !== null) {
+        window.clearTimeout(rejectionTimer);
+      }
+      set({ rejectionNotice: reason });
+      rejectionTimer = window.setTimeout(() => {
+        set({ rejectionNotice: null });
+      }, 2500);
     });
   };
 
@@ -141,7 +243,9 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
     waveClearedBanner: null,
     gameOver: null,
     error: null,
+    rejectionNotice: null,
     isConnecting: false,
+    isReconnecting: false,
 
     localPromptIndex: 0,
     localCursorIndex: 0,
@@ -162,6 +266,7 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
         return await new Promise<boolean>((resolve) => {
           socket.emit('room:create', { playerName }, (res) => {
             if (res.ok && res.room && res.playerId) {
+              saveSession(res.room.code, res.playerId);
               set({
                 isConnecting: false,
                 screen: 'lobby',
@@ -194,6 +299,7 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
         return await new Promise<boolean>((resolve) => {
           socket.emit('room:join', { roomCode, playerName }, (res) => {
             if (res.ok && res.room && res.playerId) {
+              saveSession(res.room.code, res.playerId);
               set({
                 isConnecting: false,
                 screen: 'lobby',
@@ -219,8 +325,41 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
       }
     },
 
+    tryReconnect: async () => {
+      const saved = loadSession();
+      if (!saved) return false;
+      set({ isConnecting: true });
+      try {
+        const socket = await ensureConnected();
+        return await new Promise<boolean>((resolve) => {
+          socket.emit('room:reconnect', saved, (res) => {
+            if (res.ok && res.room && res.playerId) {
+              const me = res.room.players.find((p) => p.id === res.playerId);
+              set({
+                isConnecting: false,
+                room: res.room,
+                playerId: res.playerId,
+                screen: res.room.phase === 'lobby' ? 'lobby' : 'game',
+                localPromptIndex: me?.promptIndex ?? 0,
+                localCursorIndex: me?.cursorIndex ?? 0,
+              });
+              resolve(true);
+            } else {
+              clearSession();
+              set({ isConnecting: false });
+              resolve(false);
+            }
+          });
+        });
+      } catch {
+        set({ isConnecting: false });
+        return false;
+      }
+    },
+
     leaveRoom: () => {
       const { room } = get();
+      clearSession();
       if (throttleTimer !== null) {
         window.clearTimeout(throttleTimer);
         throttleTimer = null;
@@ -236,6 +375,8 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
         countdown: null,
         waveClearedBanner: null,
         gameOver: null,
+        isReconnecting: false,
+        rejectionNotice: null,
         floatingNumbers: [],
       });
     },
@@ -281,6 +422,7 @@ export const useCoopStore = create<CoopStoreState>((set, get) => {
           pendingCorrect: state.pendingCorrect + 1,
         });
       } else {
+        playMissSound();
         const miss: FloatingDamage = {
           id: nextCoopFloatingId++,
           damage: 0,

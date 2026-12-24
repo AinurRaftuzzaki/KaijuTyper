@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ArrowRight, Plus, Sparkles, Swords, Users } from 'lucide-react';
 import { useSoloStore } from './store/useSoloStore';
 import { useCoopStore } from './store/useCoopStore';
 import { SoloGame } from './components/SoloGame';
 import { CoopLobby } from './components/CoopLobby';
 import { CoopGame } from './components/CoopGame';
+import { SoundToggle } from './components/SoundToggle';
 
 export function App() {
   const { phase: soloPhase, startSoloGame } = useSoloStore();
@@ -14,8 +15,13 @@ export function App() {
     error: coopError,
     createRoom,
     joinRoom,
+    tryReconnect,
     clearError,
   } = useCoopStore();
+
+  useEffect(() => {
+    void tryReconnect();
+  }, [tryReconnect]);
 
   const [playerName, setPlayerName] = useState('Striker');
   const [roomCodeInput, setRoomCodeInput] = useState('');
@@ -44,6 +50,9 @@ export function App() {
       <div className="pointer-events-none absolute -bottom-40 h-96 w-96 rounded-full bg-rose-500/10 blur-3xl" />
 
       <div className="relative z-10 w-full max-w-lg rounded-3xl border border-slate-800 bg-slate-900/80 p-8 shadow-2xl backdrop-blur">
+        <div className="absolute right-6 top-6">
+          <SoundToggle />
+        </div>
         <div className="mb-6 text-center">
           <div className="mx-auto mb-3 inline-flex items-center gap-1.5 rounded-full bg-sky-500/10 px-3 py-1 text-xs font-semibold uppercase tracking-widest text-sky-400 ring-1 ring-sky-500/25">
             <Sparkles className="h-3.5 w-3.5" />

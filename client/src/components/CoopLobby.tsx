@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Check, Copy, Crown, LogOut, Play, Users } from 'lucide-react';
 import { GAME_CONSTANTS } from '@kaijutyper/shared';
 import { useCoopStore } from '../store/useCoopStore';
+import { SoundToggle } from './SoundToggle';
 
 export const CoopLobby: React.FC = () => {
   const { room, playerId, error, toggleReady, startGame, leaveRoom } =
@@ -38,8 +39,10 @@ export const CoopLobby: React.FC = () => {
             </h2>
           </div>
 
-          <button
-            onClick={handleCopyCode}
+          <div className="flex items-center gap-2">
+            <SoundToggle />
+            <button
+              onClick={handleCopyCode}
             className="flex items-center gap-2.5 rounded-xl border border-sky-500/40 bg-sky-500/10 px-4 py-2.5 font-mono text-lg font-extrabold tracking-widest text-sky-300 hover:bg-sky-500/20 transition"
           >
             <span>{room.code}</span>
@@ -49,6 +52,7 @@ export const CoopLobby: React.FC = () => {
               <Copy className="h-4 w-4" />
             )}
           </button>
+          </div>
         </div>
 
         {/* Squad list */}

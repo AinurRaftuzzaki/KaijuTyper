@@ -17,6 +17,15 @@ import {
   type PlayerState,
 } from '@kaijutyper/shared';
 
+import {
+  playDefeatSound,
+  playHitSound,
+  playMissSound,
+  playMonsterAttackSound,
+  playVictorySound,
+  playWaveClearSound,
+} from '../lib/sound';
+
 export type SoloPhase = 'idle' | 'playing' | 'wave_clear' | 'victory' | 'defeat';
 
 export interface FloatingDamage {
@@ -183,6 +192,13 @@ export const useSoloStore = create<SoloStoreState>((set, get) => ({
           : 'wave_clear'
         : 'playing';
 
+      playHitSound(dmg.isCrit);
+      if (nextPhase === 'victory') {
+        playVictorySound();
+      } else if (nextPhase === 'wave_clear') {
+        playWaveClearSound();
+      }
+
       set({
         monster: updatedMonster,
         phase: nextPhase,
@@ -201,6 +217,7 @@ export const useSoloStore = create<SoloStoreState>((set, get) => ({
       });
     } else {
       // Wrong keystroke: break combo & spawn MISS indicator
+      playMissSound();
       const miss: FloatingDamage = {
         id: nextFloatingId++,
         damage: 0,
@@ -230,6 +247,11 @@ export const useSoloStore = create<SoloStoreState>((set, get) => ({
       state.playerHp,
       state.monster.attackDamage,
     );
+
+    playMonsterAttackSound();
+    if (defeated) {
+      playDefeatSound();
+    }
 
     set({
       playerHp: teamHp,

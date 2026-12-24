@@ -50,6 +50,18 @@ io.on('connection', (socket) => {
     callback(res);
   });
 
+  socket.on('room:reconnect', (payload, callback) => {
+    const res = roomManager.reconnectRoom(
+      socket.id,
+      payload.roomCode,
+      payload.playerId,
+    );
+    if (res.ok && res.room) {
+      socket.join(res.room.code);
+    }
+    callback(res);
+  });
+
   socket.on('room:toggle-ready', (roomCode) => {
     roomManager.toggleReady(socket.id, roomCode);
   });
@@ -60,15 +72,18 @@ io.on('connection', (socket) => {
   });
 
   socket.on('typing:progress', (payload) => {
-    roomManager.handleTypingProgress(socket.id, payload);
+    const result = roomManager.handleTypingProgress(socket.id, payload);
+    if (result.rejectedReason) {
+      socket.emit('typing:rejected', { reason: result.rejectedReason });
+    }
   });
 
   socket.on('room:leave', () => {
-    roomManager.leaveRoom(socket.id);
+    roomManager.leaveRoom(socket.id, true);
   });
 
   socket.on('disconnect', () => {
-    roomManager.leaveRoom(socket.id);
+    roomManager.leaveRoom(socket.id, false);
   });
 });
 
