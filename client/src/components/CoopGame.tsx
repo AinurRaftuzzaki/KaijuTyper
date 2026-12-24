@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { AlertTriangle, Flame, LogOut, Swords, WifiOff } from 'lucide-react';
-import { getComboMultiplier } from '@kaijutyper/shared';
+import { AlertTriangle, Check, Flame, LogOut, Skull, Swords, WifiOff, Zap } from 'lucide-react';
+import { WAVE_MONSTERS, getComboMultiplier, getCritChance } from '@kaijutyper/shared';
 import { useCoopStore } from '../store/useCoopStore';
 import { HealthBar } from './HealthBar';
-import { MonsterSprite } from './MonsterSprite';
-import { AttackEffects } from './AttackEffects';
 import { TypingArena } from './TypingArena';
 import { ScoreboardModal } from './ScoreboardModal';
 import { SoundToggle } from './SoundToggle';
+import { ThemeToggle } from './ThemeToggle';
+import { ArenaBackdrop } from './ArenaBackdrop';
+import { BattleStageCard } from './BattleStageCard';
 
 export const CoopGame: React.FC = () => {
   const {
@@ -42,6 +43,8 @@ export const CoopGame: React.FC = () => {
   if (!room) return null;
 
   const me = room.players.find((p) => p.id === playerId);
+  const myCombo = me?.combo ?? 0;
+  const critChance = Math.round(getCritChance(myCombo) * 100);
   const currentPrompt = room.prompts[localPromptIndex] ?? '';
   const attackProgressPct = Math.min(
     100,
@@ -51,131 +54,152 @@ export const CoopGame: React.FC = () => {
     ),
   );
 
-  // Other players on the same prompt so we can render their real-time cursors
   const peersOnSamePrompt = room.players.filter(
     (p) => p.id !== playerId && p.promptIndex === localPromptIndex,
   );
 
+  const lowTeamHp = room.teamHp / Math.max(1, room.teamMaxHp) <= 0.3;
+
   return (
-    <div className="mx-auto flex min-h-screen max-w-5xl flex-col justify-between px-4 py-5 sm:px-6">
+    <div className="relative mx-auto flex min-h-screen max-w-5xl flex-col justify-between px-4 py-5 sm:px-6">
+      <ArenaBackdrop danger={lowTeamHp} bossMode={room.monster.tier === 'boss'} />
+
       {/* Header */}
-      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/75 px-4 py-3 backdrop-blur">
-        <div className="flex items-center gap-3">
-          <span className="rounded-lg bg-slate-800 px-2.5 py-1 font-mono text-xs font-bold tracking-widest text-sky-300">
+      <header className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/90 px-4 py-3 shadow-md shadow-slate-200/50 dark:border-slate-800 dark:bg-slate-900/80 dark:shadow-none backdrop-blur">
+        <div className="flex items-center gap-2.5">
+          <span className="rounded-lg bg-slate-100 px-2.5 py-1 font-mono text-xs font-extrabold tracking-widest text-sky-700 dark:bg-slate-800 dark:text-sky-300">
             ROOM {room.code}
           </span>
-          <span className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-3 py-1 text-xs font-bold uppercase tracking-wider text-sky-300 ring-1 ring-sky-500/30">
+          <span className="inline-flex items-center gap-1.5 rounded-lg bg-sky-500/15 px-3 py-1 text-xs font-extrabold uppercase tracking-wider text-sky-700 ring-1 ring-sky-500/30 dark:text-sky-300">
             <Swords className="h-3.5 w-3.5" />
             Wave {room.waveIndex + 1} / {room.totalWaves}
           </span>
+
+          {/* 5-Wave Stepper */}
+          <div className="hidden md:flex items-center gap-1.5">
+            {WAVE_MONSTERS.map((m, idx) => {
+              const cleared = idx < room.waveIndex;
+              const current = idx === room.waveIndex;
+              const isBoss = m.tier === 'boss';
+              return (
+                <div
+                  key={m.id}
+                  title={`Wave ${idx + 1}: ${m.name}`}
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-bold transition ${
+                    cleared
+                      ? 'bg-emerald-500 text-white'
+                      : current
+                        ? isBoss
+                          ? 'bg-amber-500 text-slate-950 ring-2 ring-amber-400/50'
+                          : 'bg-sky-500 text-white ring-2 ring-sky-400/50'
+                        : 'bg-slate-200 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
+                  }`}
+                >
+                  {cleared ? (
+                    <Check className="h-3 w-3" />
+                  ) : isBoss ? (
+                    <Skull className="h-3 w-3" />
+                  ) : (
+                    idx + 1
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex items-center gap-4 font-mono text-sm">
+        <div className="flex flex-wrap items-center gap-3 font-mono text-xs sm:text-sm">
           {me && (
             <>
-              <div>
-                <span className="text-slate-400">WPM </span>
-                <span className="font-bold text-white">{me.wpm}</span>
+              <div className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800/80">
+                <span className="text-slate-500 dark:text-slate-400">WPM </span>
+                <span className="font-bold text-slate-900 dark:text-white">{me.wpm}</span>
               </div>
-              <div>
-                <span className="text-slate-400">DMG </span>
-                <span className="font-bold text-sky-400">{me.totalDamage}</span>
+              <div className="rounded-lg bg-slate-100 px-2.5 py-1 dark:bg-slate-800/80">
+                <span className="text-slate-500 dark:text-slate-400">DMG </span>
+                <span className="font-bold text-sky-600 dark:text-sky-400">{me.totalDamage}</span>
               </div>
             </>
           )}
+          <ThemeToggle />
           <SoundToggle />
           <button
             onClick={leaveRoom}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-800 transition"
+            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800 transition"
           >
             <LogOut className="h-3.5 w-3.5" />
-            Leave
+            Keluar
           </button>
         </div>
       </header>
 
       {/* Main Battle Stage */}
       <main className="my-5 flex flex-1 flex-col items-center justify-center gap-5">
-        <div className="w-full max-w-xl">
-          <HealthBar
-            label={room.monster.name}
-            sublabel={room.monster.title}
-            current={room.monster.currentHp}
-            max={room.monster.maxHp}
-            variant={room.monster.tier === 'boss' ? 'boss' : 'monster'}
-          />
-          <div className="mt-2 flex items-center gap-2 text-xs text-slate-400">
-            <span className="shrink-0">
-              Monster Attack (-{room.monster.attackDamage} Team HP)
-            </span>
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full bg-amber-400/80 transition-[width] duration-100"
-                style={{ width: `${attackProgressPct}%` }}
-              />
-            </div>
-          </div>
-        </div>
-
-        {/* Monster + Attack VFX */}
-        <div className="relative flex h-44 sm:h-52 w-full items-center justify-center">
-          <MonsterSprite
-            spriteKey={room.monster.spriteKey}
-            hitId={monsterHitId}
-            attackId={monsterAttackId}
-            isDead={room.monster.currentHp === 0}
-          />
-          <AttackEffects
-            slashId={slashId}
-            lastSlashCrit={lastSlashCrit}
-            floatingNumbers={floatingNumbers}
-            onPruneFloating={pruneFloatingNumber}
-          />
-        </div>
+        <BattleStageCard
+          monster={room.monster}
+          attackProgressPct={attackProgressPct}
+          attackLabel={`Serangan Monster (-${room.monster.attackDamage} HP Tim)`}
+          hitId={monsterHitId}
+          attackId={monsterAttackId}
+          slashId={slashId}
+          lastSlashCrit={lastSlashCrit}
+          floatingNumbers={floatingNumbers}
+          onPruneFloating={pruneFloatingNumber}
+        />
 
         {/* Team HP & Local Combo */}
-        <div className="grid w-full max-w-2xl grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+        <div className="grid w-full grid-cols-1 gap-4 sm:grid-cols-12">
           <motion.div
             key={`team-hp-${monsterAttackId}`}
             animate={monsterAttackId > 0 ? { x: [-4, 4, -2, 0] } : {}}
             transition={{ duration: 0.2 }}
+            className="rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-md shadow-slate-200/50 dark:border-slate-800 dark:bg-slate-900/75 dark:shadow-none backdrop-blur sm:col-span-7"
           >
             <HealthBar
-              label="Squad HP"
+              label="HP Skuad"
               current={room.teamHp}
               max={room.teamMaxHp}
               variant="team"
             />
           </motion.div>
 
-          <div className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-2.5">
-            <div className="flex items-center gap-2">
-              <Flame
-                className={`h-5 w-5 ${
-                  (me?.combo ?? 0) >= 15
-                    ? 'text-amber-400'
-                    : (me?.combo ?? 0) > 0
-                      ? 'text-sky-400'
-                      : 'text-slate-600'
+          <div className="flex items-center justify-between rounded-2xl border border-slate-200 bg-white/90 p-4 shadow-md shadow-slate-200/50 dark:border-slate-800 dark:bg-slate-900/75 dark:shadow-none backdrop-blur sm:col-span-5">
+            <div className="flex items-center gap-3">
+              <div
+                className={`flex h-10 w-10 items-center justify-center rounded-xl ${
+                  myCombo >= 15
+                    ? 'bg-amber-500/20 text-amber-500 dark:text-amber-400'
+                    : myCombo > 0
+                      ? 'bg-sky-500/15 text-sky-600 dark:text-sky-400'
+                      : 'bg-slate-100 text-slate-400 dark:bg-slate-800 dark:text-slate-500'
                 }`}
-              />
+              >
+                <Flame className="h-5 w-5" />
+              </div>
               <div>
-                <div className="text-xs uppercase tracking-wider text-slate-400">
-                  Your Combo
+                <div className="text-xs font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                  Combo Kamu
                 </div>
-                <div className="font-mono text-lg font-extrabold text-slate-100">
-                  {me?.combo ?? 0}{' '}
-                  <span className="text-xs font-normal text-sky-400">
-                    ({getComboMultiplier(me?.combo ?? 0)}x)
+                <div className="font-mono text-xl font-extrabold text-slate-900 dark:text-slate-100">
+                  {myCombo}{' '}
+                  <span className="text-xs font-bold text-sky-600 dark:text-sky-400">
+                    ({getComboMultiplier(myCombo)}x)
                   </span>
                 </div>
               </div>
             </div>
+
+            {critChance > 0 && (
+              <span className="inline-flex items-center gap-1 rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-extrabold text-amber-700 ring-1 ring-amber-500/30 dark:text-amber-300">
+                <Zap className="h-3.5 w-3.5" />
+                {critChance}% CRIT
+              </span>
+            )}
           </div>
         </div>
 
         {/* Squad Real-time Progress & Cursors */}
-        <div className="grid w-full max-w-2xl grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
           {room.players.map((p) => {
             const pPrompt = room.prompts[p.promptIndex] ?? '';
             const pct =
@@ -185,30 +209,30 @@ export const CoopGame: React.FC = () => {
             return (
               <div
                 key={p.id}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 px-3.5 py-2"
+                className="rounded-xl border border-slate-200 bg-white/85 px-3.5 py-2.5 shadow-sm dark:border-slate-800 dark:bg-slate-900/65"
               >
-                <div className="mb-1 flex items-center justify-between text-xs">
-                  <span className="flex items-center gap-1.5 font-semibold text-slate-200 truncate">
+                <div className="mb-1.5 flex items-center justify-between text-xs">
+                  <span className="flex items-center gap-1.5 font-bold text-slate-800 dark:text-slate-200 truncate">
                     <span
                       className="h-2.5 w-2.5 rounded-full shrink-0"
                       style={{ backgroundColor: p.color }}
                     />
                     {p.name}
                     {p.id === playerId && (
-                      <span className="text-slate-400">(You)</span>
+                      <span className="font-normal text-slate-500 dark:text-slate-400">(Kamu)</span>
                     )}
                     {!p.isConnected && (
-                      <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300">
+                      <span className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-600 dark:text-rose-300">
                         <WifiOff className="h-2.5 w-2.5" />
                         OFFLINE
                       </span>
                     )}
                   </span>
-                  <span className="font-mono text-slate-400">
+                  <span className="font-mono text-slate-600 dark:text-slate-400">
                     {p.wpm} WPM · {p.totalDamage} DMG
                   </span>
                 </div>
-                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200 dark:bg-slate-800">
                   <div
                     className="h-full transition-all duration-100"
                     style={{ width: `${pct}%`, backgroundColor: p.color }}
@@ -221,12 +245,12 @@ export const CoopGame: React.FC = () => {
 
         {/* Remote peer cursors indicator on current prompt */}
         {peersOnSamePrompt.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span>On this line:</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 dark:text-slate-400">
+            <span>Di baris ini:</span>
             {peersOnSamePrompt.map((peer) => (
               <span
                 key={peer.id}
-                className="inline-flex items-center gap-1 rounded-full bg-slate-900 px-2.5 py-0.5 font-mono ring-1 ring-slate-700"
+                className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-mono ring-1 ring-slate-300 dark:bg-slate-900 dark:ring-slate-700"
               >
                 <span
                   className="h-2 w-2 rounded-full"
@@ -239,7 +263,7 @@ export const CoopGame: React.FC = () => {
         )}
 
         {/* Typing Box */}
-        <div className="w-full max-w-2xl">
+        <div className="w-full">
           <TypingArena
             prompt={currentPrompt}
             cursorIndex={localCursorIndex}
@@ -298,8 +322,8 @@ export const CoopGame: React.FC = () => {
             <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0" />
             <span>
               {isReconnecting
-                ? 'Connection lost — reconnecting to squad...'
-                : `Server validation: ${rejectionNotice}`}
+                ? 'Koneksi terputus — mencoba menyambung kembali...'
+                : `Validasi server: ${rejectionNotice}`}
             </span>
           </motion.div>
         )}
@@ -312,13 +336,13 @@ export const CoopGame: React.FC = () => {
             outcome={gameOver.outcome}
             title={
               gameOver.outcome === 'victory'
-                ? 'Squad Victory!'
-                : 'Squad Defeated!'
+                ? 'Kemenangan Skuad!'
+                : 'Skuad Tumbang!'
             }
             subtitle={
               gameOver.outcome === 'victory'
-                ? 'Your squad toppled the final Kaiju together!'
-                : `The squad fell on Wave ${room.waveIndex + 1}.`
+                ? 'Tim berhasil menumbangkan Kaiju terakhir bersama-sama!'
+                : `Skuad gugur di Wave ${room.waveIndex + 1}.`
             }
             durationMs={gameOver.durationMs}
             scores={gameOver.scores}

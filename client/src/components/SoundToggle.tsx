@@ -11,9 +11,9 @@ export const SoundToggle: React.FC = () => {
       onClick={toggleMute}
       title={muted ? 'Unmute Sound Effects' : 'Mute Sound Effects'}
       aria-label={muted ? 'Unmute Sound Effects' : 'Mute Sound Effects'}
-      className="inline-flex items-center justify-center rounded-lg border border-slate-700 bg-slate-900/70 p-2 text-slate-300 hover:bg-slate-800 hover:text-white transition"
+      className="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white/80 p-2 text-slate-700 shadow-sm hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900/70 dark:text-slate-300 dark:hover:bg-slate-800 dark:hover:text-white transition"
     >
-      {muted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-sky-400" />}
+      {muted ? <VolumeX className="h-4 w-4 text-slate-400" /> : <Volume2 className="h-4 w-4 text-sky-600 dark:text-sky-400" />}
     </button>
   );
 };
